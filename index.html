@@ -1,0 +1,300 @@
+// =====================================================================
+//  MISSIONE MW2 - Prototipo di missione lineare in Processing
+// ---------------------------------------------------------------------
+//  Autore:  [Il tuo nome]
+//  Licenza: MIT
+//  Repo:    https://github.com/TUO-USERNAME/missione-mw2-processing
+//
+//  Descrizione:
+//  Prototipo didattico di una missione FPS lineare in stile
+//  Call of Duty: Modern Warfare 2. Include movimento in prima persona,
+//  sistema di tiro hitscan, nemici statici e obiettivi sequenziali.
+//
+//  Controlli:
+//    WASD                      -> movimento
+//    Mouse tasto destro (drag) -> guarda intorno
+//    Click sinistro            -> spara
+//    R                         -> ricarica
+// =====================================================================
+
+// ---------- PLAYER ----------
+PVector pos;                 // posizione della camera (occhi del giocatore)
+float yaw = 0;               // rotazione orizzontale
+float pitch = 0;             // rotazione verticale
+float speed = 4;             // velocità di movimento
+
+// ---------- INPUT ----------
+boolean[] keys = new boolean[256];
+
+// ---------- ENTITÀ ----------
+ArrayList<Enemy> enemies = new ArrayList<Enemy>();
+ArrayList<Box> walls = new ArrayList<Box>();
+
+// ---------- STATO MISSIONE ----------
+int missionPhase = 0;        // 0 = elimina nemici, 1 = avanza, 2 = completata
+String objective = "Elimina i nemici nella zona";
+int enemiesKilled = 0;
+float messageTimer = 0;
+String message = "";
+
+// ---------- MUNIZIONI ----------
+int ammo = 30;
+int maxAmmo = 30;
+
+// =====================================================================
+//  SETUP
+// =====================================================================
+void settings() {
+  size(1100, 700, P3D);
+}
+
+void setup() {
+  surface.setTitle("Missione MW2 - Prototipo Processing");
+  noStroke();
+
+  // Player in mezzo al corridoio, sopra il pavimento
+  pos = new PVector(0, 80, 500);
+
+  // Muri del corridoio (x, y, z, larghezza, altezza, profondità)
+  walls.add(new Box(-150, 100, 400, 30, 200, 600)); // muro sinistro
+  walls.add(new Box( 150, 100, 400, 30, 200, 600)); // muro destro
+  walls.add(new Box(   0, 100, 100, 330, 200, 30)); // barriera di fondo
+
+  // Nemici
+  enemies.add(new Enemy(  0, 100, 300));
+  enemies.add(new Enemy(-80, 100, 280));
+  enemies.add(new Enemy( 80, 100, 280));
+
+  message = "Elimina i nemici!";
+  messageTimer = 180;
+}
+
+// =====================================================================
+//  DRAW
+// =====================================================================
+void draw() {
+  background(50, 55, 65);
+
+  // --- Camera FPS ---
+  float dirX = cos(yaw) * cos(pitch);
+  float dirY = sin(pitch);
+  float dirZ = sin(yaw) * cos(pitch);
+
+  camera(pos.x, pos.y, pos.z,
+         pos.x + dirX, pos.y + dirY, pos.z + dirZ,
+         0, 1, 0);
+
+  // Colori piatti, sempre visibili
+  noLights();
+
+  // --- Pavimento ---
+  fill(70, 70, 75);
+  beginShape(QUADS);
+  vertex(-500, 0, -500);
+  vertex( 500, 0, -500);
+  vertex( 500, 0,  900);
+  vertex(-500, 0,  900);
+  endShape();
+
+  // --- Muri ---
+  for (Box b : walls) {
+    pushMatrix();
+    translate(b.x, b.y, b.z);
+    fill(120, 120, 130);
+    box(b.w, b.h, b.d);
+    popMatrix();
+  }
+
+  // --- Nemici ---
+  for (Enemy e : enemies) {
+    if (!e.alive) continue;
+    pushMatrix();
+    translate(e.x, e.y, e.z);
+    fill(200, 70, 70);
+    box(35, 90, 35);          // corpo
+    pushMatrix();
+    translate(0, -55, 0);
+    fill(230, 130, 130);
+    box(25, 25, 25);          // testa
+    popMatrix();
+    popMatrix();
+  }
+
+  // --- HUD 2D ---
+  camera();
+  hint(DISABLE_DEPTH_TEST);
+
+  // Crosshair
+  stroke(255);
+  strokeWeight(2);
+  line(width/2 - 12, height/2, width/2 + 12, height/2);
+  line(width/2, height/2 - 12, width/2, height/2 + 12);
+  noStroke();
+
+  // Testi
+  fill(255);
+  textSize(16);
+  text("OBIETTIVO: " + objective, 20, 30);
+  text("Nemici rimasti: " + countAlive(), 20, 55);
+  text("Munizioni: " + ammo + "/" + maxAmmo + "  [R] Ricarica", 20, 80);
+  text("Pos: " + int(pos.x) + ", " + int(pos.y) + ", " + int(pos.z), 20, 105);
+
+  fill(180);
+  textSize(13);
+  text("WASD muoviti | Mouse tasto DX (trascina) guarda | Click SX spara",
+       20, height - 30);
+
+  // Messaggio temporaneo
+  if (messageTimer > 0) {
+    messageTimer--;
+    fill(255, 220, 100);
+    textSize(20);
+    textAlign(CENTER);
+    text(message, width/2, 150);
+    textAlign(LEFT);
+  }
+
+  hint(ENABLE_DEPTH_TEST);
+
+  // --- Logica ---
+  updateMission();
+  handleMovement();
+}
+
+// =====================================================================
+//  LOGICA MISSIONE
+// =====================================================================
+void updateMission() {
+  // Fase 0 → 1: tutti i nemici eliminati
+  if (missionPhase == 0 && countAlive() == 0) {
+    if (walls.size() > 0) walls.remove(walls.size() - 1); // rimuove barriera
+    missionPhase = 1;
+    objective = "Avanza verso l'ESTRAZIONE";
+    message = "ZONA LIBERA! Avanza.";
+    messageTimer = 180;
+  }
+  // Fase 1 → 2: raggiunta l'estrazione
+  if (missionPhase == 1 && pos.z < 50) {
+    missionPhase = 2;
+    objective = "MISSIONE COMPLETATA";
+    message = "ESTRAZIONE RAGGIUNTA";
+    messageTimer = 300;
+  }
+}
+
+int countAlive() {
+  int c = 0;
+  for (Enemy e : enemies) if (e.alive) c++;
+  return c;
+}
+
+// =====================================================================
+//  MOVIMENTO
+// =====================================================================
+void handleMovement() {
+  float fwdX = cos(yaw),        fwdZ = sin(yaw);
+  float rgtX = cos(yaw + HALF_PI), rgtZ = sin(yaw + HALF_PI);
+
+  float dx = 0, dz = 0;
+  if (keys['W']) { dx += fwdX; dz += fwdZ; }
+  if (keys['S']) { dx -= fwdX; dz -= fwdZ; }
+  if (keys['A']) { dx -= rgtX; dz -= rgtZ; }
+  if (keys['D']) { dx += rgtX; dz += rgtZ; }
+
+  float len = sqrt(dx*dx + dz*dz);
+  if (len > 0) {
+    dx = dx / len * speed;
+    dz = dz / len * speed;
+    pos.x += dx;
+    pos.z += dz;
+  }
+}
+
+// =====================================================================
+//  INPUT
+// =====================================================================
+void keyPressed() {
+  keys[keyCode] = true;
+  if (key == 'r' || key == 'R') ammo = maxAmmo;
+}
+
+void keyReleased() {
+  keys[keyCode] = false;
+}
+
+void mouseDragged() {
+  if (mouseButton == RIGHT) {
+    yaw   += (mouseX - pmouseX) * 0.005;
+    pitch -= (mouseY - pmouseY) * 0.005;
+    pitch  = constrain(pitch, -HALF_PI + 0.1, HALF_PI - 0.1);
+  }
+}
+
+void mousePressed() {
+  if (mouseButton == LEFT) shoot();
+}
+
+// =====================================================================
+//  TIRO
+// =====================================================================
+void shoot() {
+  if (ammo <= 0) return;
+  ammo--;
+
+  float dirX = cos(yaw) * cos(pitch);
+  float dirY = sin(pitch);
+  float dirZ = sin(yaw) * cos(pitch);
+
+  for (Enemy e : enemies) {
+    if (!e.alive) continue;
+    float dist = raySphere(pos.x, pos.y, pos.z,
+                           dirX, dirY, dirZ,
+                           e.x, e.y, e.z, 45);
+    if (dist > 0) {
+      e.alive = false;
+      enemiesKilled++;
+      return;
+    }
+  }
+}
+
+// Intersezione raggio-sfera: ritorna t>0 se colpisce, altrimenti -1
+float raySphere(float ox, float oy, float oz,
+                float dx, float dy, float dz,
+                float cx, float cy, float cz, float r) {
+  float ocx = ox - cx, ocy = oy - cy, ocz = oz - cz;
+  float b = 2 * (ocx*dx + ocy*dy + ocz*dz);
+  float c = ocx*ocx + ocy*ocy + ocz*ocz - r*r;
+  float disc = b*b - 4*c;
+  if (disc < 0) return -1;
+  float t1 = (-b - sqrt(disc)) / 2;
+  if (t1 > 0) return t1;
+  float t2 = (-b + sqrt(disc)) / 2;
+  if (t2 > 0) return t2;
+  return -1;
+}
+
+// =====================================================================
+//  CLASSI
+// =====================================================================
+class Enemy {
+  float x, y, z;
+  boolean alive = true;
+  Enemy(float x, float y, float z) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+}
+
+class Box {
+  float x, y, z, w, h, d;
+  Box(float x, float y, float z, float w, float h, float d) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+    this.h = h;
+    this.d = d;
+  }
+}
